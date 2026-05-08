@@ -1,0 +1,140 @@
+pragma solidity 0.7.0;
+
+import "./IERC20.sol";
+import "./IMintableToken.sol";
+import "./IDividends.sol";
+import "./SafeMath.sol";
+
+contract Token is IERC20, IMintableToken, IDividends {
+  // ------------------------------------------ //
+  // ----- BEGIN: DO NOT EDIT THIS SECTION ---- //
+  // ------------------------------------------ //
+  using SafeMath for uint256;
+  uint256 public totalSupply;
+  uint256 public decimals = 18;
+  string public name = "Test token";
+  string public symbol = "TEST";
+  mapping (address => uint256) public balanceOf;
+  // ------------------------------------------ //
+  // ----- END: DO NOT EDIT THIS SECTION ------ //  
+  // ------------------------------------------ //
+  
+  mapping (address => mapping (address => uint256)) public allowances;
+
+  address[] public holders;
+  mapping (address => uint256) public holderIndex;
+
+  mapping (address => uint256) public withdrawableDividend;
+
+  // IERC20
+
+  function allowance(address owner, address spender) external view override returns (uint256) {
+    return allowances[owner][spender];
+  }
+
+  function transfer(address to, uint256 value) external override returns (bool) {
+    _transfer(msg.sender, to, value);
+    return true;
+  }
+
+  function approve(address spender, uint256 value) external override returns (bool) {
+    allowances[msg.sender][spender] = value;
+    return true;
+  }
+
+  function transferFrom(address from, address to, uint256 value) external override returns (bool) {
+    require(allowances[from][msg.sender] >= value);
+    allowances[from][msg.sender] = allowances[from][msg.sender].sub(value);
+    _transfer(from, to, value);
+    return true;
+  }
+
+  function _transfer(address from, address to, uint256 value) internal {
+    require(balanceOf[from] >= value);
+    balanceOf[from] = balanceOf[from].sub(value);
+    balanceOf[to] = balanceOf[to].add(value);
+    _updateHolders(from);
+    _updateHolders(to);
+  }
+
+  function _updateHolders(address addr) internal {
+    if (balanceOf[addr] == 0) {
+      _removeHolder(addr);
+    } else {
+      _addHolder(addr);
+    }
+  }
+
+  function _addHolder(address addr) internal {
+    if (holderIndex[addr] == 0) {
+      holders.push(addr);
+      holderIndex[addr] = holders.length;
+    }
+  }
+
+  function _removeHolder(address addr) internal {
+    uint256 idx = holderIndex[addr];
+    if (idx == 0) {
+      return;
+    }
+    uint256 lastIdx = holders.length;
+    if (idx != lastIdx) {
+      address last = holders[lastIdx - 1];
+      holders[idx - 1] = last;
+      holderIndex[last] = idx;
+    }
+    holders.pop();
+    holderIndex[addr] = 0;
+  }
+
+  // IMintableToken
+
+  function mint() external payable override {
+    require(msg.value > 0);
+    balanceOf[msg.sender] = balanceOf[msg.sender].add(msg.value);
+    totalSupply = totalSupply.add(msg.value);
+    _updateHolders(msg.sender);
+  }
+
+  function burn(address payable dest) external override {
+    uint256 amount = balanceOf[msg.sender];
+    require(amount > 0);
+    balanceOf[msg.sender] = 0;
+    totalSupply = totalSupply.sub(amount);
+    _updateHolders(msg.sender);
+    dest.transfer(amount);
+  }
+
+  // IDividends
+
+  function getNumTokenHolders() external view override returns (uint256) {
+    return holders.length;
+  }
+
+  function getTokenHolder(uint256 index) external view override returns (address) {
+    if (index == 0 || index > holders.length) {
+      return address(0);
+    }
+    return holders[index - 1];
+  }
+
+  function recordDividend() external payable override {
+    require(msg.value > 0);
+    uint256 supply = totalSupply;
+    for (uint256 i = 0; i < holders.length; i++) {
+      address h = holders[i];
+      uint256 share = msg.value.mul(balanceOf[h]).div(supply);
+      withdrawableDividend[h] = withdrawableDividend[h].add(share);
+    }
+  }
+
+  function getWithdrawableDividend(address payee) external view override returns (uint256) {
+    return withdrawableDividend[payee];
+  }
+
+  function withdrawDividend(address payable dest) external override {
+    uint256 amount = withdrawableDividend[msg.sender];
+    withdrawableDividend[msg.sender] = 0;
+    dest.transfer(amount);
+  }
+}
